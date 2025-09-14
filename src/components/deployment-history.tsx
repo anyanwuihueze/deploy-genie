@@ -8,6 +8,7 @@ import { Badge } from './ui/badge';
 import { ExternalLink, GitCommitHorizontal, History } from 'lucide-react';
 import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
+import { useEffect, useState } from 'react';
 
 type DeploymentHistoryProps = {
   deployments: Deployment[];
@@ -29,6 +30,21 @@ const StatusBadge = ({ status }: { status: DeploymentStatus }) => {
     </div>
   );
 };
+
+const TimeAgo = ({ date }: { date: Date }) => {
+  const [time, setTime] = useState(() => formatDistanceToNow(date, { addSuffix: true }));
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTime(formatDistanceToNow(date, { addSuffix: true }));
+    }, 60000); // Update every minute
+
+    return () => clearInterval(interval);
+  }, [date]);
+
+  return <span className="text-sm text-muted-foreground">{time}</span>;
+}
+
 
 export default function DeploymentHistory({ deployments }: DeploymentHistoryProps) {
   return (
@@ -77,9 +93,7 @@ export default function DeploymentHistory({ deployments }: DeploymentHistoryProp
                         </div>
                     </TableCell>
                     <TableCell className='hidden sm:table-cell'>
-                        <span className="text-sm text-muted-foreground">
-                        {formatDistanceToNow(deployment.createdAt, { addSuffix: true })}
-                        </span>
+                        <TimeAgo date={deployment.createdAt} />
                     </TableCell>
                     <TableCell className="text-right">
                         <Button variant="ghost" size="icon" asChild>
