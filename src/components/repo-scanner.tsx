@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useReducer } from 'react';
-import { useFormState } from 'react-dom';
+import { useEffect, useReducer, useActionState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -87,7 +86,7 @@ export default function RepoScanner({ addDeployment }: RepoScannerProps) {
     defaultValues: { githubRepoUrl: '' },
   });
 
-  const [suggestionsState, formAction] = useFormState(getEnvSuggestions, null);
+  const [suggestionsState, formAction] = useActionState(getEnvSuggestions, null);
 
   function onSubmit(data: z.infer<typeof FormSchema>) {
     dispatchScanner({ type: 'SCAN', payload: data.githubRepoUrl });
