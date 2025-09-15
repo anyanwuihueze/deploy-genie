@@ -32,15 +32,23 @@ const StatusBadge = ({ status }: { status: DeploymentStatus }) => {
 };
 
 const TimeAgo = ({ date }: { date: Date }) => {
-  const [time, setTime] = useState(() => formatDistanceToNow(date, { addSuffix: true }));
+  const [time, setTime] = useState<string | null>(null);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setTime(formatDistanceToNow(date, { addSuffix: true }));
-    }, 60000); // Update every minute
+    // This runs only on the client, after hydration
+    const update = () => setTime(formatDistanceToNow(date, { addSuffix: true }));
+    
+    update(); // Set initial time
+    
+    const interval = setInterval(update, 60000); // Update every minute
 
     return () => clearInterval(interval);
   }, [date]);
+
+  // Render a placeholder on the server and during initial client render
+  if (time === null) {
+    return <span className="text-sm text-muted-foreground">...</span>;
+  }
 
   return <span className="text-sm text-muted-foreground">{time}</span>;
 }
