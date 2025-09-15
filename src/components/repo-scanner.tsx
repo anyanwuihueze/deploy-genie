@@ -1,13 +1,12 @@
 'use client';
 
-import { useEffect, useReducer, useActionState } from 'react';
+import { useEffect, useReducer } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Github, Loader2, Sparkles, Wand2 } from 'lucide-react';
 
-import { getEnvSuggestions } from '@/lib/actions';
 import type { Deployment } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -27,7 +26,6 @@ const FormSchema = z.object({
 type State =
   | { status: 'idle' }
   | { status: 'scanning'; url: string }
-  | { status: 'scanned'; url: string; framework: string }
   | { status: 'env_ready'; url: string; framework: string; suggestions: string[] }
   | { status: 'deploying'; url: string; framework: string }
   | { status: 'deployed'; url: string; framework: string; deployedUrl: string }
@@ -35,9 +33,8 @@ type State =
 
 type Action =
   | { type: 'SCAN'; payload: string }
-  | { type: 'SCAN_SUCCESS'; payload: string }
-  | { type: 'ENV_SUCCESS'; payload: string[] }
-  | { type: 'DEPLOY' }
+  | { type: 'SCAN_SUCCESS'; payload: { framework: string, suggestions: string[] } }
+  | { type: 'DEPLOY'; payload: { [key: string]: string } }
   | { type: 'DEPLOY_SUCCESS'; payload: string }
   | { type: 'FAIL'; payload: string }
   | { type: 'RESET' };
@@ -50,12 +47,7 @@ function scannerReducer(state: State, action: Action): State {
       return { status: 'scanning', url: action.payload };
     case 'SCAN_SUCCESS':
       if (state.status === 'scanning') {
-        return { status: 'scanned', url: state.url, framework: action.payload };
-      }
-      return state;
-    case 'ENV_SUCCESS':
-      if (state.status === 'scanned') {
-        return { ...state, status: 'env_ready', suggestions: action.payload };
+        return { status: 'env_ready', url: state.url, framework: action.payload.framework, suggestions: action.payload.suggestions };
       }
       return state;
     case 'DEPLOY':
@@ -86,50 +78,59 @@ export default function RepoScanner({ addDeployment }: RepoScannerProps) {
     defaultValues: { githubRepoUrl: '' },
   });
 
-  const [suggestionsState, formAction] = useActionState(getEnvSuggestions, null);
-
-  function onSubmit(data: z.infer<typeof FormSchema>) {
+  async function onSubmit(data: z.infer<typeof FormSchema>) {
     dispatchScanner({ type: 'SCAN', payload: data.githubRepoUrl });
-    const formData = new FormData();
-    formData.append('githubRepoUrl', data.githubRepoUrl);
-    formAction(formData);
+    try {
+      const response = await fetch('/api/deploy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'deploy', repoUrl: data.githubRepoUrl }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to analyze repository');
+      }
+      dispatchScanner({ type: 'SCAN_SUCCESS', payload: { framework: result.framework, suggestions: result.envVarsRequired } });
+    } catch (error: any) {
+      const message = error.message || 'An unexpected error occurred.';
+      dispatchScanner({ type: 'FAIL', payload: message });
+      toast({ variant: 'destructive', title: 'Analysis Failed', description: message });
+    }
   }
 
-  useEffect(() => {
-    if (scannerState.status === 'scanning') {
-      // Simulate framework detection
-      setTimeout(() => {
-        dispatchScanner({ type: 'SCAN_SUCCESS', payload: 'Next.js' });
-      }, 1000);
-    }
+  const handleDeploy = async (envVars: { key: string; value: string }[]) => {
+    const env = envVars.reduce((acc, { key, value }) => ({ ...acc, [key]: value }), {});
+    dispatchScanner({ type: 'DEPLOY', payload: env });
     
-    if (scannerState.status === 'scanned' && suggestionsState?.status === 'success') {
-      dispatchScanner({ type: 'ENV_SUCCESS', payload: suggestionsState.suggestions || [] });
-    }
+    try {
+      const response = await fetch('/api/deploy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'provide_env', env }),
+      });
+      const result = await response.json();
 
-    if (suggestionsState?.status === 'error') {
-      dispatchScanner({ type: 'FAIL', payload: suggestionsState.message });
-      toast({ variant: 'destructive', title: 'Analysis Failed', description: suggestionsState.message });
-    }
-  }, [scannerState.status, suggestionsState, toast]);
+       if (!response.ok) {
+        throw new Error(result.error || 'Failed to deploy project');
+      }
 
-  const handleDeploy = () => {
-    dispatchScanner({ type: 'DEPLOY' });
-    setTimeout(() => {
-      if (scannerState.status === 'env_ready') {
-        const deployedUrl = `${scannerState.framework.toLowerCase().replace(/\s/g, '-')}-${Math.random().toString(36).substring(2, 8)}.vercel.app`;
-        const newDeployment = {
-          url: deployedUrl,
-          commitSha: 'a1b2c3d',
+      if (scannerState.status === 'env_ready' || scannerState.status === 'deploying') {
+         const newDeployment = {
+          url: result.url,
+          commitSha: 'a1b2c3d', // This would come from the MCP response
           createdAt: new Date(),
           status: 'Ready' as const,
           framework: scannerState.framework,
         };
         addDeployment(newDeployment);
-        dispatchScanner({ type: 'DEPLOY_SUCCESS', payload: deployedUrl });
+        dispatchScanner({ type: 'DEPLOY_SUCCESS', payload: result.url });
         toast({ title: 'Deployment Successful!', description: 'Your project is now live.' });
       }
-    }, 3000);
+    } catch (error: any) {
+       const message = error.message || 'An unexpected error occurred during deployment.';
+       dispatchScanner({ type: 'FAIL', payload: message });
+       toast({ variant: 'destructive', title: 'Deployment Failed', description: message });
+    }
   };
 
   const reset = () => {
@@ -137,7 +138,7 @@ export default function RepoScanner({ addDeployment }: RepoScannerProps) {
     dispatchScanner({ type: 'RESET' });
   };
 
-  const isProcessing = scannerState.status === 'scanning' || (scannerState.status === 'scanned' && !suggestionsState);
+  const isProcessing = scannerState.status === 'scanning';
 
   return (
     <Card className="overflow-hidden">
@@ -197,7 +198,7 @@ export default function RepoScanner({ addDeployment }: RepoScannerProps) {
             >
               <div className="p-4 border rounded-lg bg-card/50">
                 <div className="flex items-center gap-4">
-                  {isProcessing ? (
+                  {isProcessing || scannerState.status === 'deploying' ? (
                     <Loader2 className="w-5 h-5 animate-spin text-primary" />
                   ) : (
                     <Sparkles className="w-5 h-5 text-primary" />
@@ -210,11 +211,10 @@ export default function RepoScanner({ addDeployment }: RepoScannerProps) {
                       'Analysis Complete'}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {isProcessing ? 'Detecting framework and dependencies.' :
-                      scannerState.status === 'scanned' ? 'AI is suggesting environment variables...' :
+                      {isProcessing ? 'Detecting framework and dependencies...' :
                        scannerState.status === 'deploying' ? 'Building and deploying your project...' :
                        scannerState.status === 'deployed' ? 'Your project is live!' :
-                       `Detected ${scannerState.framework} project.`}
+                       `Detected ${scannerState.framework} project. Ready for configuration.`}
                     </p>
                   </div>
                 </div>
@@ -223,7 +223,7 @@ export default function RepoScanner({ addDeployment }: RepoScannerProps) {
               {scannerState.status === 'env_ready' && (
                 <EnvEditor
                   suggestedVariables={scannerState.suggestions}
-                  onDeploy={handleDeploy}
+                  onDeploy={(vars) => handleDeploy(vars)}
                   onReset={reset}
                 />
               )}
