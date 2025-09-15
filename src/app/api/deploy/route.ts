@@ -25,7 +25,6 @@ export async function POST(req: NextRequest) {
         'NEXT_PUBLIC_API_URL',
         'DATABASE_URL',
         'STRIPE_SECRET_KEY',
-        'VERCEL_ACCESS_TOKEN'
       ],
       recommendations: {
         NEXT_PUBLIC_API_URL: 'Your backend API endpoint',
